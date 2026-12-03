@@ -7,105 +7,125 @@
 
 ## <img src="docs/quickstart.gif" alt="Quick Start" height="80px">
 
-Host your own instance of Holy Unblocker, no configuration required at all.
+Host your own Holy Unblocker on a Debian 12 or 13 server. You need the
+server's public IP and a domain whose DNS `A` record points at it. Open ports
+22, 80 and 443 in the server's firewall, then run every command below on the
+server over SSH.
 
-You will need to install git and at least NodeJS v19.
+### 1. Install Node.js from NodeSource
 
 ```sh
-git clone https://github.com/holy-unblocker/website2
-cd website2
-npm install
-npm run build
-npm start
+sudo apt update
+sudo apt install -y curl git
+curl -fsSL https://deb.nodesource.com/setup_26.x | sudo bash -
+sudo apt install -y nodejs
+node -v
 ```
+
+`node -v` should print `v26` or newer. Other versions are listed at
+<https://nodesource.com/products/distributions>. Debian's own `nodejs`
+package is too old.
+
+### 2. Clone, configure and build
+
+```sh
+git clone https://github.com/holy-unblocker/website2.git
+cd website2
+npm ci
+cp config/config.example.js config/config.js
+nano config/config.js
+```
+
+In `config/config.js`, change `host: "0.0.0.0"` to `host: "127.0.0.1"`, so
+only the reverse proxy can reach port 8080. The example config needs nothing
+else: it uses holyunb.locker's games catalog and hosts wisp on `/api/wisp`.
+
+```sh
+npm run build
+```
+
+### 3. Run it with PM2
+
+```sh
+sudo npm install -g pm2
+pm2 start run-server.js --name holy
+pm2 save
+pm2 startup
+```
+
+`pm2 startup` prints one `sudo env PATH=...` line. Copy it, run it, then run
+`pm2 save` again. Holy Unblocker now listens on `http://127.0.0.1:8080` and
+comes back after a reboot. `pm2 logs holy` shows its output (Ctrl+C leaves
+the logs).
+
+After a `git pull`, run `npm ci && npm run build && pm2 restart holy`.
+
+### 4. Put Caddy in front for HTTPS
+
+The proxies need HTTPS (service workers only run on secure pages). Caddy gets
+a Let's Encrypt certificate by itself, renews it, and passes the wisp
+WebSocket through with no extra settings.
+
+```sh
+sudo apt install -y caddy
+sudo nano /etc/caddy/Caddyfile
+```
+
+Replace the whole file with this, using your own domain:
+
+```caddyfile
+holy.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+```
+
+```sh
+sudo systemctl reload caddy
+```
+
+Open `https://holy.example.com`. [./config/Caddyfile](./config/Caddyfile) is
+a larger example with on-demand TLS and a separate wisp server.
+
+### Alternative: nginx and certbot
+
+Save this as `/etc/nginx/sites-available/holy`:
+
+```nginx
+server {
+	listen 80;
+	server_name holy.example.com;
+
+	location / {
+		proxy_pass http://127.0.0.1:8080;
+		proxy_http_version 1.1;
+		proxy_set_header Upgrade $http_upgrade;
+		proxy_set_header Connection "upgrade";
+		proxy_set_header Host $host;
+		proxy_set_header X-Real-IP $remote_addr;
+		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-Proto $scheme;
+		proxy_read_timeout 3600s;
+	}
+}
+```
+
+```sh
+sudo apt install -y nginx certbot python3-certbot-nginx
+sudo ln -s /etc/nginx/sites-available/holy /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d holy.example.com
+```
+
+certbot adds the HTTPS server block and renews the certificate on a timer.
+Without the `Upgrade` and `Connection` headers, wisp's WebSocket fails and no
+proxied site loads.
 
 ## <img src="docs/config.gif" alt="Configuration" height="80px">
 
-This program will look for a config in `./config/config.js`. You copy the example config:
-
-```sh
-cp ./config/config.example.js ./config.js
-```
-
-We provide an example configuration in [./config/config.example.js](./config/config.example.js)
-
-## <img src="docs/hosting.gif" alt="Hosting" height="80px">
-
-> This guide assumes your using linux as your host
-
-1. Install dependencies
-
-   You will need to install [git](https://git-scm.com/download/linux).
-
-2. Install NodeJS
-
-   > You need at least NodeJS v17 to deploy Holy Unblocker.
-
-   We recommend installing from [NodeSource](https://github.com/nodesource/distributions#table-of-contents), or using [Node Version Manager](https://github.com/nvm-sh/nvm#table-of-contents) to install the latest version.
-
-   [Most distros usually have very outdated versions of NodeJS.](https://gist.github.com/e9x/b549f46081ce794914461f2fbb9566bd#file-nodejs-across-linux-distributions-md)
-
-   Verify you're using NodeJS v17 or higher:
-
-   ```sh
-   node -v
-   ```
-
-3. Install [PM2](https://pm2.keymetrics.io/docs/usage/quick-start/)
-
-   > PM2 is a daemon process manager that will help you manage and keep your application online. Getting started with PM2 is straightforward, it is offered as a simple and intuitive CLI, installable via NPM.
-
-   ```sh
-   npm i -g pm2
-   ```
-
-4. Install the repo
-
-   ```sh
-   git clone https://github.com/holy-unblocker/website2
-   cd website2
-   npm install
-   npm run build
-   ```
-
-5. Start the frontend in PM2
-
-   This will start a process in PM2 called "holy".
-
-   ```sh
-   pm2 start ./run-server.js --name holy
-   ```
-
-6. View the logs
-
-   > Press <kbd>CTRL</kbd> + <kbd>C</kbd> to exit the logs.
-
-   ```sh
-   pm2 logs holy
-   ```
-
-7. Save your PM2 config and enable running on startup
-
-   This will make it so `pm2` runs automatically when your VPS restarts.
-
-   ```sh
-   pm2 save
-   pm2 startup
-   ```
-
-8. Setup a reverse proxy
-
-   By default, Holy Unblocker listens on http://127.0.0.1:8080/ and isn't accessible over the internet.
-
-   Keep in mind that you want to setup HTTPS/SSL, otherwise Ultraviolet won't work.
-
-   I personally recommend Caddy as a reverse proxy.
-
-   > Caddy is a powerful, extensible platform to serve your sites, services, and apps...
-
-   https://caddyserver.com/docs/
-
-   You can view the example Caddyfile at [./config/Caddyfile](./config/Caddyfile)
+The server reads `./config/config.js`. Every option is described in
+[./config/config.example.js](./config/config.example.js). The build reads it
+too (`mainWebsite` becomes the site URL), so after a change run
+`npm run build && pm2 restart holy`.
 
 ## <img src="docs/struct.gif" alt="Project Structure" height="80px">
 
