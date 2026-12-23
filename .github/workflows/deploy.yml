@@ -1,4 +1,6 @@
-# Build every push to master, then deploy it to holy (CT 205, 172.16.5.79, through divide).
+# Build every push to master on GitHub-hosted ubuntu-latest.
+# CT 205 (holy, 172.16.5.79) is retired; https://holyunb.locker/ is served via edge/holyWisp
+# (libhw_website2). The legacy deploy job is kept for manual workflow_dispatch only.
 #
 # The build job is a check only: it builds with config/config.example.js, because the production
 # config/config.js exists only on holy. The deploy builds again on holy with the real config.
@@ -59,6 +61,7 @@ jobs:
 
   deploy:
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Configure SSH
